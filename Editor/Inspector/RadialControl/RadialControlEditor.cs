@@ -105,6 +105,10 @@ namespace nadena.dev.modular_avatar.core.editor
             if (GUILayout.Button("×", GUILayout.Width(20)))
             {
                 spokes.DeleteArrayElementAtIndex(index);
+                // The spoke property is disposed now; stop drawing this box.
+                GUILayout.EndHorizontal();
+                EditorGUILayout.EndVertical();
+                return;
             }
 
             GUILayout.EndHorizontal();
@@ -155,6 +159,10 @@ namespace nadena.dev.modular_avatar.core.editor
             if (GUILayout.Button("×", GUILayout.Width(20)))
             {
                 bindings.DeleteArrayElementAtIndex(index);
+                // The binding property is disposed now; stop drawing this row.
+                GUILayout.EndHorizontal();
+                EditorGUILayout.EndVertical();
+                return;
             }
 
             GUILayout.EndHorizontal();
