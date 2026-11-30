@@ -159,7 +159,13 @@ namespace nadena.dev.modular_avatar.core.editor
             var kindProp = binding.FindPropertyRelative("kind");
 
             GUILayout.BeginHorizontal();
-            EditorGUILayout.Popup(G("radial_control.binding.kind"), kindProp.enumValueIndex, KindContents());
+            var kindIndex = EditorGUILayout.Popup(G("radial_control.binding.kind"), kindProp.enumValueIndex,
+                KindContents());
+            if (kindIndex != kindProp.enumValueIndex)
+            {
+                kindProp.enumValueIndex = kindIndex;
+            }
+
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("×", GUILayout.Width(20)))
             {
