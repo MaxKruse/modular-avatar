@@ -122,7 +122,7 @@ namespace nadena.dev.modular_avatar.core.editor
             {
                 GUILayout.BeginHorizontal();
                 GUILayout.Space(2);
-                DrawBinding(index, bindings.GetArrayElementAtIndex(index));
+                DrawBinding(index, bindings, bindings.GetArrayElementAtIndex(index));
                 GUILayout.EndHorizontal();
             }
 
@@ -137,7 +137,7 @@ namespace nadena.dev.modular_avatar.core.editor
             GUILayout.EndHorizontal();
         }
 
-        private void DrawBinding(int index, SerializedProperty binding)
+        private void DrawBinding(int index, SerializedProperty bindings, SerializedProperty binding)
         {
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
 
@@ -154,7 +154,7 @@ namespace nadena.dev.modular_avatar.core.editor
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("×", GUILayout.Width(20)))
             {
-                binding.DeleteArrayElementAtIndex(index);
+                bindings.DeleteArrayElementAtIndex(index);
             }
 
             GUILayout.EndHorizontal();
