@@ -83,8 +83,9 @@ namespace nadena.dev.modular_avatar.core.editor.plugin
                     seq.WithRequiredExtension(typeof(InjectROBaseLayer), _s2a =>
                     {
 #if MA_VRCSDK3_AVATARS
-                        seq.Run(MergeBlendTreePass.Instance);
-                        seq.Run(MergeAnimatorPluginPass.Instance);
+					seq.Run(MergeBlendTreePass.Instance);
+					seq.Run(RadialControlPass.Instance);
+					seq.Run(MergeAnimatorPluginPass.Instance);
                         seq.Run(ApplyAnimatorDefaultValuesPass.Instance);
 #endif
                         seq.WithRequiredExtension(typeof(ReadablePropertyExtension), _s3 =>
