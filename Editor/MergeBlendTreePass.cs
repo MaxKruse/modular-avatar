@@ -24,7 +24,6 @@ namespace nadena.dev.modular_avatar.core.editor
         internal const string BlendTreeLayerName = "ModularAvatar: Merge Blend Tree";
 
         internal AnimatorServicesContext _asc;
-        private VirtualBlendTree _rootBlendTree;
         private HashSet<string> _parameterNames;
 
         [InitializeOnLoadMethod]
@@ -45,7 +44,6 @@ namespace nadena.dev.modular_avatar.core.editor
         protected override void Execute(ndmf.BuildContext context)
         {
             _asc = context.Extension<AnimatorServicesContext>();
-            _rootBlendTree = null;
             _parameterNames = new HashSet<string>();
 
             var fx = _asc.ControllerContext.Controllers[VRCAvatarDescriptor.AnimLayerType.FX];
@@ -57,12 +55,7 @@ namespace nadena.dev.modular_avatar.core.editor
             }
             
             // always add the ALWAYS_ONE parameter
-            fx.Parameters = fx.Parameters.SetItem(ALWAYS_ONE, new AnimatorControllerParameter()
-            {
-                name = ALWAYS_ONE,
-                type = AnimatorControllerParameterType.Float,
-                defaultFloat = 1
-            });
+            BlendTreeRoot.EnsureAlwaysOneParameter(fx);
 
             foreach (var name in _parameterNames)
             {
@@ -107,7 +100,7 @@ namespace nadena.dev.modular_avatar.core.editor
                 return;
             }
             
-            var rootBlend = GetRootBlendTree();
+            var rootBlend = BlendTreeRoot.GetOrCreate(context.PluginBuildContext, _asc);
             
             rootBlend.Children = rootBlend.Children.Add(new()
             {
@@ -151,33 +144,6 @@ namespace nadena.dev.modular_avatar.core.editor
             Object.DestroyImmediate(component);
         }
         
-        internal VirtualBlendTree GetRootBlendTree()
-        {
-            if (_rootBlendTree != null) return _rootBlendTree;
-
-            if (!_asc.ControllerContext.Controllers.TryGetValue(VRCAvatarDescriptor.AnimLayerType.FX, out var fx)
-                || fx == null)
-            {
-                throw new Exception("FX layer not found");
-            }
-
-            var controller = fx.AddLayer(new LayerPriority(int.MinValue), BlendTreeLayerName);
-            var stateMachine = controller.StateMachine;
-            
-            _rootBlendTree = VirtualBlendTree.Create("Root");
-            var state = stateMachine.AddState("State", _rootBlendTree);
-            stateMachine.DefaultState = state;
-            state.WriteDefaultValues = true;
-
-            var layerControl = ScriptableObject.CreateInstance<ModularAvatarMMDLayerControl>();
-            layerControl.DisableInMMDMode = false;
-            stateMachine.Behaviours = ImmutableList<StateMachineBehaviour>.Empty.Add(layerControl);
-            
-            _rootBlendTree.BlendType = BlendTreeType.Direct;
-            _rootBlendTree.BlendParameter = ALWAYS_ONE;
-            
-            return _rootBlendTree;
-        }
     }
 }
 
