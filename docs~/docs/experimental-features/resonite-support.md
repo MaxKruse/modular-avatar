@@ -82,6 +82,7 @@ for more information on how to set up your avatar.
 | Physbone Blocker | ✅ | None |
 | Remove Vertex Color | ✅ | None |
 | Replace Object | ✅ | None |
+| Radial Control | ✖ | VRChat only |
 | Scale Adjuster | ✅ | None |
 | Sync Parameter Sequence | ✖ | VRChat only |
 | Visible Head Accessory | ⌛ | Planned |

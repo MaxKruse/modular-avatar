@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* Add MA Radial Control component, which builds a radial puppet dial - clips, blend tree, parameters and menu
+  control - from keyframed spokes, with no user-authored animations
+
 ### Fixed
 
 ### Changed
