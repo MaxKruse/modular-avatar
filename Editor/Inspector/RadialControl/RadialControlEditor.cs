@@ -145,7 +145,7 @@ namespace nadena.dev.modular_avatar.core.editor
 
             GUILayout.BeginHorizontal();
             var kindIndex = EditorGUILayout.Popup(G("radial_control.binding.kind"), kindProp.enumValueIndex,
-                KindContents());
+                KindContents(), GUILayout.ExpandWidth(true));
             if (kindIndex != kindProp.enumValueIndex)
             {
                 kindProp.enumValueIndex = kindIndex;
