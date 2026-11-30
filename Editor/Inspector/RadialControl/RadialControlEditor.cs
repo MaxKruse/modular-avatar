@@ -2,394 +2,311 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using nadena.dev.modular_avatar.core;
 using UnityEditor;
-using UnityEditor.UIElements;
+using UnityEditorInternal;
 using UnityEngine;
-using UnityEngine.UIElements;
 using static nadena.dev.modular_avatar.core.editor.Localization;
 
 namespace nadena.dev.modular_avatar.core.editor
 {
     /// <summary>
-    ///     Inspector for MA Radial Control, following MA's other inspectors: grouped fields in bordered
-    ///     boxes, and a reorderable list of spokes that each holds a reorderable list of bindings with
-    ///     per-row capture and remove actions.
+    ///     Inspector for MA Radial Control, following MA's ReorderableList house style (see
+    ///     BlendshapeSyncEditor): the spokes are a draggable list with column headers, and the selected
+    ///     spoke's bindings are a second draggable list underneath.
     /// </summary>
     [CustomEditor(typeof(ModularAvatarRadialControl))]
+    [CanEditMultipleObjects]
     internal class RadialControlEditor : MAEditorBase
     {
+        private const float SpokeRowHeight = 22f;
+        private const float BindingRowHeight = 38f;
+        private const float RemoveButtonWidth = 18f;
+
         private static readonly string[] Axes = { "x", "y", "z" };
         private static readonly RadialBindKind[] Kinds = (RadialBindKind[]) Enum.GetValues(typeof(RadialBindKind));
 
-        private readonly List<VisualElement> _spokeRows = new List<VisualElement>();
+        private ReorderableList _spokesList;
+        private ReorderableList _bindingsList;
 
-        private ListView _spokeList;
-        private HelpBox _warning;
-        private VisualElement _menuSettings;
+        private int _selectedSpoke = -1;
+        private string _captureWarning;
 
-        // The inspector is fully UIElements; MAEditorBase still requires the IMGUI entry point.
+        private GUIContent[] _kindContents;
+        private string _cachedLanguage;
+
         protected override void OnInnerInspectorGUI()
-        {
-        }
-
-        protected override VisualElement CreateInnerInspectorGUI()
         {
             serializedObject.Update();
 
-            var root = new VisualElement { name = "root-box" };
-            root.Add(new Label(G("radial_control.help").text) { style = { whiteSpace = WhiteSpace.Normal } });
+            EditorGUILayout.LabelField(G("radial_control.help"), EditorStyles.wordWrappedLabel);
+            EditorGUILayout.Space();
+            DrawMenuSettings();
+            EditorGUILayout.Space();
 
-            _warning = new HelpBox(string.Empty, HelpBoxMessageType.Info)
+            EnsureSpokesList();
+            _spokesList.DoLayoutList();
+            DrawBindingsOfSelectedSpoke();
+
+            if (!string.IsNullOrEmpty(_captureWarning))
             {
-                style = { display = DisplayStyle.None }
-            };
-            root.Add(_warning);
+                EditorGUILayout.HelpBox(_captureWarning, MessageType.Info);
+            }
 
-            root.Add(Group(G("radial_control.menu").text, MenuGroup()));
-            root.Add(Group(G("radial_control.spokes").text, SpokesGroup()));
-
-            return root;
+            serializedObject.ApplyModifiedProperties();
         }
 
-        private VisualElement MenuGroup()
+        private void DrawMenuSettings()
         {
-            var box = new VisualElement();
-            box.Add(new PropertyField(serializedObject.FindProperty("parameter"),
-                G("radial_control.parameter").text));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("parameter"), G("radial_control.parameter"));
 
-            var addMenuItemProp = serializedObject.FindProperty("addMenuItem");
-            var addMenuItem = new PropertyField(addMenuItemProp, G("radial_control.add_menu_item").text);
-            box.Add(addMenuItem);
+            var addMenuItem = serializedObject.FindProperty("addMenuItem");
+            EditorGUILayout.PropertyField(addMenuItem, G("radial_control.add_menu_item"));
 
-            _menuSettings = new VisualElement { name = "menu-settings" };
-            _menuSettings.Add(new PropertyField(serializedObject.FindProperty("menuLabel"),
-                G("radial_control.menu_label").text));
-            _menuSettings.Add(new PropertyField(serializedObject.FindProperty("menuIcon"),
-                G("radial_control.menu_icon").text));
-            SetVisible(_menuSettings, addMenuItemProp.boolValue);
-            addMenuItem.RegisterValueChangeCallback(evt => SetVisible(_menuSettings, addMenuItemProp.boolValue));
+            if (addMenuItem.boolValue)
+            {
+                EditorGUI.indentLevel++;
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("menuLabel"),
+                    G("radial_control.menu_label"));
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("menuIcon"),
+                    G("radial_control.menu_icon"));
+                EditorGUI.indentLevel--;
+            }
 
-            var automaticSpacing = new PropertyField(serializedObject.FindProperty("automaticSpacing"),
-                G("radial_control.automatic_spacing").text);
-            box.Add(automaticSpacing);
-            automaticSpacing.RegisterValueChangeCallback(evt => UpdateAngleVisibility());
-
-            box.Add(new PropertyField(serializedObject.FindProperty("wrapAround"),
-                G("radial_control.wrap_around").text));
-            return box;
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("automaticSpacing"),
+                G("radial_control.automatic_spacing"));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("wrapAround"),
+                G("radial_control.wrap_around"));
         }
 
-        private VisualElement SpokesGroup()
-        {
-            var box = new VisualElement();
-            _spokeList = new ListView
-            {
-                name = "Spokes",
-                reorderable = true,
-                reorderMode = ListViewReorderMode.Animated,
-                showBorder = true,
-                selectionType = SelectionType.Single,
-                virtualizationMethod = CollectionVirtualizationMethod.DynamicHeight,
-            };
-            _spokeList.itemIndexChanged += (old, @new) =>
-            {
-                var spokes = serializedObject.FindProperty("spokes");
-                spokes.MoveArrayElement(old, @new);
-                serializedObject.ApplyModifiedProperties();
-                RefreshSpokes();
-            };
-            box.Add(_spokeList);
-
-            var addButton = Row();
-            addButton.Add(new Button(AddSpoke) { text = G("radial_control.spoke.add").text });
-            addButton.Add(Spacer());
-            box.Add(addButton);
-
-            RefreshSpokes();
-            return box;
-        }
-
-        private void AddSpoke()
+        private void EnsureSpokesList()
         {
             var spokes = serializedObject.FindProperty("spokes");
-            var index = spokes.arraySize;
-            spokes.InsertArrayElementAtIndex(index);
+            if (_spokesList != null && _spokesList.serializedProperty == spokes) return;
 
-            var spoke = spokes.GetArrayElementAtIndex(index);
-            spoke.FindPropertyRelative("label").stringValue = "Spoke " + (index + 1);
-            spoke.FindPropertyRelative("angle").floatValue = Math.Max((index - 1) * 90f, 0f);
+            _spokesList = new ReorderableList(serializedObject, spokes, true, true, true, true)
+            {
+                elementHeight = SpokeRowHeight,
+            };
+            _spokesList.drawHeaderCallback = DrawSpokesHeader;
+            _spokesList.drawElementCallback = DrawSpokeRow;
+            _spokesList.onAddCallback = AddSpoke;
+            _spokesList.onSelectCallback = _ => _bindingsList = null;
+            _selectedSpoke = -1;
+        }
+
+        private void AddSpoke(ReorderableList list)
+        {
+            var spokes = list.serializedProperty;
+            spokes.InsertArrayElementAtIndex(spokes.arraySize);
+
+            var spoke = spokes.GetArrayElementAtIndex(spokes.arraySize - 1);
+            spoke.FindPropertyRelative("label").stringValue = "Spoke " + spokes.arraySize;
+            spoke.FindPropertyRelative("angle").floatValue = Math.Max((spokes.arraySize - 2) * 90f, 0f);
 
             var bindings = spoke.FindPropertyRelative("bindings");
             bindings.InsertArrayElementAtIndex(0);
             InitializeNewBinding(bindings.GetArrayElementAtIndex(0));
 
-            serializedObject.ApplyModifiedProperties();
-            RefreshSpokes();
+            _bindingsList = null;
         }
 
-        private void RefreshSpokes()
+        private void DrawSpokesHeader(Rect rect)
         {
-            if (_spokeList == null) return;
-
-            var spokes = serializedObject.FindProperty("spokes");
-            _spokeList.Clear();
-            _spokeRows.Clear();
-            for (var index = 0; index < spokes.arraySize; index++)
+            ComputeSpokeRects(rect, out var label, out var angle, out _, out _);
+            EditorGUI.LabelField(label, G("radial_control.spoke.label").text);
+            if (!serializedObject.FindProperty("automaticSpacing").boolValue)
             {
-                var row = CreateSpokeRow(index);
-                _spokeList.Add(row);
-                _spokeRows.Add(row);
+                EditorGUI.LabelField(angle, G("radial_control.spoke.angle").text);
             }
         }
 
-        private VisualElement CreateSpokeRow(int index)
+        private void DrawSpokeRow(Rect rect, int index, bool isActive, bool isFocused)
         {
-            var spokes = serializedObject.FindProperty("spokes");
+            rect.height -= 2;
+            rect.y += 1;
+
+            var spokes = _spokesList.serializedProperty;
             var spoke = spokes.GetArrayElementAtIndex(index);
+            ComputeSpokeRects(rect, out var label, out var angle, out var capture, out var remove);
 
-            var row = new VisualElement { name = "spoke-row" };
-            row.style.paddingLeft = row.style.paddingRight = 4;
-            row.style.paddingTop = row.style.paddingBottom = 4;
-
-            var header = Row();
-            header.Add(new PropertyField(spoke.FindPropertyRelative("label"),
-                G("radial_control.spoke.label").text));
-
-            var angle = new PropertyField(spoke.FindPropertyRelative("angle"),
-                G("radial_control.spoke.angle").text) { name = "angle" };
-            SetAngleVisibility(angle);
-            header.Add(angle);
-            header.Add(Spacer());
-
-            var capture = new Button(() => CaptureSpoke(index))
+            using (new ZeroIndentScope())
             {
-                text = G("radial_control.binding.capture").text,
-                tooltip = G("radial_control.binding.capture.tooltip").text
-            };
-            var remove = new Button(() =>
-            {
-                spokes.DeleteArrayElementAtIndex(index);
-                serializedObject.ApplyModifiedProperties();
-                RefreshSpokes();
-            }) { text = "×", style = { width = new Length(24) } };
-            header.Add(capture);
-            header.Add(remove);
-            row.Add(header);
+                EditorGUI.PropertyField(label, spoke.FindPropertyRelative("label"), GUIContent.none);
+                if (!serializedObject.FindProperty("automaticSpacing").boolValue)
+                {
+                    EditorGUI.PropertyField(angle, spoke.FindPropertyRelative("angle"), GUIContent.none);
+                }
 
+                if (GUI.Button(capture, G("radial_control.binding.capture").text))
+                {
+                    CaptureSpoke(index);
+                }
+
+                if (GUI.Button(remove, "×"))
+                {
+                    spokes.DeleteArrayElementAtIndex(index);
+                    _bindingsList = null;
+                    if (_selectedSpoke >= spokes.arraySize) _selectedSpoke = spokes.arraySize - 1;
+                }
+            }
+        }
+
+        private static void ComputeSpokeRects(Rect row, out Rect label, out Rect angle, out Rect capture,
+            out Rect remove)
+        {
+            var captureWidth = 155f;
+            remove = new Rect(row.xMax - RemoveButtonWidth, row.y, RemoveButtonWidth, row.height);
+            capture = new Rect(remove.x - captureWidth, row.y, captureWidth, row.height);
+            angle = new Rect(capture.x - 55f, row.y, 55f, row.height);
+            label = new Rect(row.x, row.y, angle.x - row.x - 4, row.height);
+        }
+
+        private void DrawBindingsOfSelectedSpoke()
+        {
+            var spokes = serializedObject.FindProperty("spokes");
+            if (spokes.arraySize == 0) return;
+
+            if (_selectedSpoke < 0) _selectedSpoke = _spokesList.selectedIndices.Count > 0
+                ? _spokesList.selectedIndices[0]
+                : 0;
+            if (_selectedSpoke >= spokes.arraySize) _selectedSpoke = spokes.arraySize - 1;
+
+            var spoke = spokes.GetArrayElementAtIndex(_selectedSpoke);
             var bindings = spoke.FindPropertyRelative("bindings");
-            var bindingList = new ListView
-            {
-                name = "bindings",
-                reorderable = true,
-                reorderMode = ListViewReorderMode.Animated,
-                showBorder = true,
-                selectionType = SelectionType.Single,
-                virtualizationMethod = CollectionVirtualizationMethod.DynamicHeight,
-            };
-            bindingList.itemIndexChanged += (old, @new) =>
-            {
-                bindings.MoveArrayElement(old, @new);
-                serializedObject.ApplyModifiedProperties();
-                RefreshBindings(row, index);
-            };
-            row.Add(bindingList);
 
-            var addBindingRow = Row();
-            addBindingRow.Add(new Button(() =>
+            if (_bindingsList == null || _bindingsList.serializedProperty != bindings)
             {
-                bindings.InsertArrayElementAtIndex(bindings.arraySize);
-                InitializeNewBinding(bindings.GetArrayElementAtIndex(bindings.arraySize - 1));
-                serializedObject.ApplyModifiedProperties();
-                RefreshBindings(row, index);
-            }) { text = G("radial_control.binding.add").text });
-            addBindingRow.Add(Spacer());
-            row.Add(addBindingRow);
+                _bindingsList = new ReorderableList(serializedObject, bindings, true, true, true, true)
+                {
+                    elementHeight = BindingRowHeight,
+                };
+                _bindingsList.drawHeaderCallback = DrawBindingsHeader;
+                _bindingsList.drawElementCallback = DrawBindingRow;
+                _bindingsList.onAddCallback = AddBinding;
+            }
 
-            RefreshBindings(row, index);
-            return row;
+            EditorGUILayout.LabelField(G("radial_control.bindings").text + " (" +
+                                       (string.IsNullOrEmpty(spoke.FindPropertyRelative("label").stringValue)
+                                           ? string.Format(G("radial_control.spoke").text, _selectedSpoke + 1)
+                                           : spoke.FindPropertyRelative("label").stringValue) + ")",
+                EditorStyles.boldLabel);
+            _bindingsList.DoLayoutList();
         }
 
-        private void RefreshBindings(VisualElement spokeRow, int spokeIndex)
+        private void AddBinding(ReorderableList list)
         {
-            var bindings = serializedObject.FindProperty("spokes").GetArrayElementAtIndex(spokeIndex)
-                .FindPropertyRelative("bindings");
-            var list = spokeRow.Q<ListView>("bindings");
-            list.Clear();
-            for (var index = 0; index < bindings.arraySize; index++)
+            var bindings = list.serializedProperty;
+            bindings.InsertArrayElementAtIndex(bindings.arraySize);
+            InitializeNewBinding(bindings.GetArrayElementAtIndex(bindings.arraySize - 1));
+        }
+
+        private void DrawBindingsHeader(Rect rect)
+        {
+            ComputeBindingRects(new Rect(rect.x, rect.y, rect.width, 18f), out var kind, out var target, out _);
+            EditorGUI.LabelField(kind, G("radial_control.binding.kind").text);
+            EditorGUI.LabelField(target, G("radial_control.binding.target").text);
+        }
+
+        private void DrawBindingRow(Rect rect, int index, bool isActive, bool isFocused)
+        {
+            rect.height -= 2;
+            rect.y += 1;
+
+            var binding = _bindingsList.serializedProperty.GetArrayElementAtIndex(index);
+            var kindProp = binding.FindPropertyRelative("kind");
+            var isShader = IsShaderKind(kindProp.enumValueIndex);
+
+            var lineOne = new Rect(rect.x, rect.y, rect.width, rect.height / 2f);
+            var lineTwo = new Rect(rect.x, lineOne.yMax, rect.width, rect.height / 2f);
+            ComputeBindingRects(lineOne, out var kind, out var target, out var remove);
+            ComputeBindingRects(lineTwo, isShader, out var slot, out var channel, out var value);
+
+            using (new ZeroIndentScope())
             {
-                list.Add(CreateBindingRow(spokeIndex, index));
+                var kindIndex = EditorGUI.Popup(kind, G("radial_control.binding.kind"),
+                    kindProp.enumValueIndex, KindContents());
+                if (kindIndex != kindProp.enumValueIndex)
+                {
+                    kindProp.enumValueIndex = kindIndex;
+                }
+
+                EditorGUI.PropertyField(target, binding.FindPropertyRelative("target"), GUIContent.none);
+
+                if (GUI.Button(remove, "×"))
+                {
+                    _bindingsList.serializedProperty.DeleteArrayElementAtIndex(index);
+                }
+
+                if (isShader)
+                {
+                    EditorGUI.PropertyField(slot, binding.FindPropertyRelative("materialSlot"),
+                        G("radial_control.binding.material_slot"));
+                }
+
+                DrawChannelPopup(channel, binding);
+                EditorGUI.PropertyField(value, binding.FindPropertyRelative("value"),
+                    G("radial_control.binding.value"));
             }
         }
 
-        private VisualElement CreateBindingRow(int spokeIndex, int bindingIndex)
+        private static void ComputeBindingRects(Rect line, out Rect kind, out Rect target, out Rect remove)
         {
-            var binding = serializedObject.FindProperty("spokes").GetArrayElementAtIndex(spokeIndex)
-                .FindPropertyRelative("bindings").GetArrayElementAtIndex(bindingIndex);
+            ComputeBindingRects(line, false, out kind, out target, out remove, out _, out _, out _);
+        }
 
-            var row = new VisualElement { name = "binding-row" };
-            row.style.paddingTop = row.style.paddingBottom = 2;
+        private static void ComputeBindingRects(Rect line, bool showSlot, out Rect slot, out Rect channel,
+            out Rect value)
+        {
+            ComputeBindingRects(line, showSlot, out _, out _, out _, out slot, out channel, out value);
+        }
 
-            // Kind, target, remove
-            var top = Row();
-            var kindProp = binding.FindPropertyRelative("kind");
-            var kind = new DropdownField(G("radial_control.binding.kind").text)
-            {
-                choices = Kinds.Select(k => G($"radial_control.binding.kind.{k}").text).ToList()
-            };
-            kind.value = G($"radial_control.binding.kind.{(RadialBindKind) kindProp.enumValueIndex}").text;
-            kind.RegisterValueChangedCallback(evt =>
-            {
-                kindProp.enumValueIndex = Math.Max(kind.choices.IndexOf(evt.newValue), 0);
-                serializedObject.ApplyModifiedProperties();
-                RebuildBindingRow(row, binding);
-            });
-            top.Add(kind);
+        private static void ComputeBindingRects(Rect line, bool showSlot, out Rect kind, out Rect target,
+            out Rect remove, out Rect slot, out Rect channel, out Rect value)
+        {
+            const float slotWidth = 80f;
+            const float kindWidth = 130f;
+            const float valueWidth = 95f;
 
-            var target = new PropertyField(binding.FindPropertyRelative("target"),
-                G("radial_control.binding.target").text);
-            top.Add(target);
-            target.RegisterValueChangeCallback(evt => RebuildBindingRow(row, binding));
+            remove = new Rect(line.xMax - RemoveButtonWidth, line.y, RemoveButtonWidth, line.height);
+            kind = new Rect(line.x, line.y, kindWidth, line.height);
+            target = new Rect(kind.xMax, line.y, remove.x - kind.xMax, line.height);
+            value = new Rect(remove.x - valueWidth, line.y, valueWidth, line.height);
+            slot = showSlot
+                ? new Rect(line.x, line.y, slotWidth, line.height)
+                : new Rect(line.x, line.y, 0f, line.height);
+            var channelStart = showSlot ? slot.xMax : line.x;
+            channel = new Rect(channelStart, line.y, value.x - channelStart, line.height);
+        }
 
-            var remove = new Button(() =>
-            {
-                binding.DeleteArrayElementAtIndex(bindingIndex);
-                serializedObject.ApplyModifiedProperties();
-                RefreshBindings(row.parent.parent, spokeIndex);
-            }) { text = "×", style = { width = new Length(24) } };
-            top.Add(remove);
-            row.Add(top);
-
-            // Slot, channel, value
-            var bottom = Row();
-            var slotProp = binding.FindPropertyRelative("materialSlot");
-            var slot = new IntegerField(G("radial_control.binding.material_slot").text);
-            slot.SetValueWithoutNotify(slotProp.intValue);
-            slot.style.display = IsShaderKind(kindProp) ? DisplayStyle.Flex : DisplayStyle.None;
-            slot.RegisterValueChangedCallback(evt =>
-            {
-                slotProp.intValue = evt.newValue;
-                serializedObject.ApplyModifiedProperties();
-                RebuildBindingRow(row, binding);
-            });
-            bottom.Add(slot);
-
-            var channel = new VisualElement { name = "channel" };
-            channel.style.flexGrow = 1;
-            FillChannel(channel, binding);
-            bottom.Add(channel);
-
-            var valueProp = binding.FindPropertyRelative("value");
-            var value = new FloatField(G("radial_control.binding.value").text);
-            value.SetValueWithoutNotify(valueProp.floatValue);
-            value.RegisterValueChangedCallback(evt =>
-            {
-                valueProp.floatValue = evt.newValue;
-                serializedObject.ApplyModifiedProperties();
-            });
-            bottom.Add(value);
-            row.Add(bottom);
-
-            return row;
+        private static bool IsShaderKind(int enumValueIndex)
+        {
+            return enumValueIndex is (int) RadialBindKind.ShaderFloat or (int) RadialBindKind.ShaderColor;
         }
 
         /// <summary>
-        ///     Re-derives the channel control and slot visibility for a row after its kind or target changed.
-        /// </summary>
-        private void RebuildBindingRow(VisualElement row, SerializedProperty binding)
-        {
-            var kindProp = binding.FindPropertyRelative("kind");
-            var slot = row.Q<IntegerField>();
-            if (slot != null) slot.style.display = IsShaderKind(kindProp) ? DisplayStyle.Flex : DisplayStyle.None;
-            FillChannel(row.Q<VisualElement>("channel"), binding);
-        }
-
-        private static void FillChannel(VisualElement host, SerializedProperty binding)
-        {
-            host.Clear();
-
-            var channelProp = binding.FindPropertyRelative("channel");
-            if (!TryGetChannelOptions(binding, out var options))
-            {
-                host.Add(new PropertyField(channelProp, G("radial_control.binding.channel").text));
-                return;
-            }
-
-            var current = channelProp.stringValue;
-            if (string.IsNullOrEmpty(current) || !options.Contains(current))
-            {
-                options.Add(current);
-            }
-
-            var dropdown = new DropdownField(G("radial_control.binding.channel").text) { choices = options };
-            dropdown.value = current;
-            dropdown.RegisterValueChangedCallback(evt => channelProp.stringValue = evt.newValue);
-            host.Add(dropdown);
-        }
-
-        private static bool IsShaderKind(SerializedProperty kindProp)
-        {
-            return kindProp.enumValueIndex is (int) RadialBindKind.ShaderFloat or (int) RadialBindKind.ShaderColor;
-        }
-
-        private void CaptureSpoke(int index)
-        {
-            serializedObject.ApplyModifiedProperties();
-
-            var component = (ModularAvatarRadialControl) target;
-            var spoke = component.Spokes[index];
-            var captured = 0;
-
-            foreach (var binding in spoke.Bindings)
-            {
-                if (!RadialCurveBuilder.TryCaptureValue(binding, component, out var value)) continue;
-                binding.Value = value;
-                captured++;
-            }
-
-            EditorUtility.SetDirty(component);
-            SetWarning(captured == spoke.Bindings.Count
-                ? null
-                : string.Format(G("radial_control.binding.capture_partial").text, captured, spoke.Bindings.Count));
-
-            serializedObject.Update();
-            RefreshSpokes();
-        }
-
-        private void SetWarning(string message)
-        {
-            if (message == null)
-            {
-                _warning.style.display = DisplayStyle.None;
-                return;
-            }
-
-            _warning.text = message;
-            _warning.messageType = HelpBoxMessageType.Info;
-            _warning.style.display = DisplayStyle.Flex;
-        }
-
-        private void UpdateAngleVisibility()
-        {
-            foreach (var row in _spokeRows)
-            {
-                var angle = row.Q<PropertyField>("angle");
-                if (angle != null) SetAngleVisibility(angle);
-            }
-        }
-
-        private void SetAngleVisibility(PropertyField angle)
-        {
-            angle.style.display = serializedObject.FindProperty("automaticSpacing").boolValue
-                ? DisplayStyle.None
-                : DisplayStyle.Flex;
-        }
-
-        /// <summary>
-        ///     Offers a dropdown of valid channels when the binding's target is set up well enough to
+        ///     Offers a popup of valid channels when the binding's target is set up well enough to
         ///     inspect; otherwise the channel is a free-form string.
         /// </summary>
+        private static void DrawChannelPopup(Rect rect, SerializedProperty binding)
+        {
+            var channel = binding.FindPropertyRelative("channel");
+
+            if (!TryGetChannelOptions(binding, out var options))
+            {
+                EditorGUI.PropertyField(rect, channel, G("radial_control.binding.channel"));
+                return;
+            }
+
+            var selected = Mathf.Max(options.IndexOf(channel.stringValue), 0);
+            var picked = EditorGUI.Popup(rect, G("radial_control.binding.channel").text, selected,
+                options.ToArray());
+
+            if (picked >= 0 && picked < options.Count && options[picked] != channel.stringValue)
+            {
+                channel.stringValue = options[picked];
+            }
+        }
+
         private static bool TryGetChannelOptions(SerializedProperty binding, out List<string> options)
         {
             options = null;
@@ -428,6 +345,30 @@ namespace nadena.dev.modular_avatar.core.editor
             }
         }
 
+        private void CaptureSpoke(int index)
+        {
+            serializedObject.ApplyModifiedProperties();
+
+            var component = (ModularAvatarRadialControl) target;
+            var spoke = component.Spokes[index];
+            var captured = 0;
+
+            foreach (var binding in spoke.Bindings)
+            {
+                if (!RadialCurveBuilder.TryCaptureValue(binding, component, out var value)) continue;
+                binding.Value = value;
+                captured++;
+            }
+
+            EditorUtility.SetDirty(component);
+            _captureWarning = captured == spoke.Bindings.Count
+                ? null
+                : string.Format(G("radial_control.binding.capture_partial").text, captured, spoke.Bindings.Count);
+
+            serializedObject.Update();
+            Repaint();
+        }
+
         private static void InitializeNewBinding(SerializedProperty binding)
         {
             binding.FindPropertyRelative("kind").enumValueIndex = (int) RadialBindKind.LocalPosition;
@@ -436,53 +377,28 @@ namespace nadena.dev.modular_avatar.core.editor
             binding.FindPropertyRelative("materialSlot").intValue = 0;
         }
 
-        private static VisualElement Row()
+        private GUIContent[] KindContents()
         {
-            var row = new VisualElement { name = "row" };
-            row.style.flexDirection = FlexDirection.Row;
-            row.style.alignItems = Align.Center;
-            row.style.marginTop = row.style.marginBottom = 1;
-            return row;
-        }
-
-        private static VisualElement Spacer()
-        {
-            return new VisualElement { style = { flexGrow = 1 } };
-        }
-
-        /// <summary>
-        ///     A bordered group box with a bold heading, styled like MA's UXML group boxes.
-        /// </summary>
-        private static VisualElement Group(string header, params VisualElement[] content)
-        {
-            var box = new VisualElement { name = "group-box" };
-            box.style.marginTop = box.style.marginBottom = 4;
-            box.style.paddingTop = box.style.paddingRight = 4;
-            box.style.paddingBottom = box.style.paddingLeft = 4;
-            box.style.borderTopWidth = box.style.borderRightWidth = 3;
-            box.style.borderBottomWidth = box.style.borderLeftWidth = 3;
-            box.style.borderLeftColor = box.style.borderTopColor = new Color(0, 1, 0, 0.2f);
-            box.style.borderRightColor = box.style.borderBottomColor = new Color(0, 1, 0, 0.2f);
-            box.style.borderTopLeftRadius = box.style.borderTopRightRadius = 4;
-            box.style.borderBottomLeftRadius = box.style.borderBottomRightRadius = 4;
-
-            if (header != null)
+            var language = Localization.GetSelectedLocalization();
+            if (_kindContents == null || _cachedLanguage != language)
             {
-                box.Add(new Label(header));
+                _kindContents = new GUIContent[Kinds.Length];
+                for (var i = 0; i < Kinds.Length; i++)
+                {
+                    _kindContents[i] = G($"radial_control.binding.kind.{Kinds[i]}");
+                }
+
+                _cachedLanguage = language;
             }
 
-            foreach (var element in content)
-            {
-                box.Add(element);
-            }
-
-            return box;
+            return _kindContents;
         }
+    }
 
-        private static void SetVisible(VisualElement element, bool visible)
-        {
-            element.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
-        }
+    [CustomPropertyDrawer(typeof(RadialBindKind))]
+    internal class RadialBindKindDrawer : EnumDrawer<RadialBindKind>
+    {
+        protected override string localizationPrefix => "radial_control.binding.kind";
     }
 }
 

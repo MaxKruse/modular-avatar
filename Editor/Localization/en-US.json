@@ -533,6 +533,7 @@
   "radial_control.spoke.angle": "Angle (degrees)",
   "radial_control.spoke.add": "Add spoke",
   "radial_control.spoke.remove": "Remove spoke",
+  "radial_control.bindings": "Bindings",
   "radial_control.binding.add": "Add binding",
   "radial_control.binding.capture": "Capture current values",
   "radial_control.binding.capture.tooltip": "Records the values the bound objects currently have as this spoke's values. Pose the avatar, then click this.",
