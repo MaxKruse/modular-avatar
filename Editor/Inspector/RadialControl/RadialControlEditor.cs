@@ -19,8 +19,6 @@ namespace nadena.dev.modular_avatar.core.editor
     {
         private static readonly RadialBindKind[] Kinds = (RadialBindKind[]) Enum.GetValues(typeof(RadialBindKind));
 
-        private string _captureWarning;
-
         private GUIContent[] _kindContents;
         private string _cachedLanguage;
 
@@ -33,11 +31,6 @@ namespace nadena.dev.modular_avatar.core.editor
             DrawMenuSettings();
             EditorGUILayout.Space();
             DrawSpokes();
-
-            if (!string.IsNullOrEmpty(_captureWarning))
-            {
-                EditorGUILayout.HelpBox(_captureWarning, MessageType.Info);
-            }
 
             serializedObject.ApplyModifiedProperties();
         }
@@ -91,8 +84,6 @@ namespace nadena.dev.modular_avatar.core.editor
             var bindings = spoke.FindPropertyRelative("bindings");
             bindings.InsertArrayElementAtIndex(0);
             InitializeNewBinding(bindings.GetArrayElementAtIndex(0));
-
-            _captureWarning = null;
         }
 
         private void DrawSpoke(int index, SerializedProperty spoke)
@@ -111,15 +102,9 @@ namespace nadena.dev.modular_avatar.core.editor
 
             GUILayout.FlexibleSpace();
 
-            if (GUILayout.Button(G("radial_control.binding.capture").text))
-            {
-                CaptureSpoke(index);
-            }
-
             if (GUILayout.Button("×", GUILayout.Width(20)))
             {
                 spokes.DeleteArrayElementAtIndex(index);
-                _captureWarning = null;
             }
 
             GUILayout.EndHorizontal();
@@ -255,30 +240,6 @@ namespace nadena.dev.modular_avatar.core.editor
         private static bool IsShaderKind(int enumValueIndex)
         {
             return enumValueIndex is (int) RadialBindKind.ShaderFloat or (int) RadialBindKind.ShaderColor;
-        }
-
-        private void CaptureSpoke(int index)
-        {
-            serializedObject.ApplyModifiedProperties();
-
-            var component = (ModularAvatarRadialControl) target;
-            var spoke = component.Spokes[index];
-            var captured = 0;
-
-            foreach (var binding in spoke.Bindings)
-            {
-                if (!RadialCurveBuilder.TryCaptureValue(binding, component, out var value)) continue;
-                binding.Value = value;
-                captured++;
-            }
-
-            EditorUtility.SetDirty(component);
-            _captureWarning = captured == spoke.Bindings.Count
-                ? null
-                : string.Format(G("radial_control.binding.capture_partial").text, captured, spoke.Bindings.Count);
-
-            serializedObject.Update();
-            Repaint();
         }
 
         private static void InitializeNewBinding(SerializedProperty binding)

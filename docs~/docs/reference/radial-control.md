@@ -19,11 +19,10 @@ is for continuous values.
 1. Put the component on the object that represents the control. To have the dial appear in your expressions menu, put
    it inside your menu hierarchy - that is, as a child of the object carrying an [MA Menu Installer](menu-installer),
    next to the [Menu Item](menu-item) components of the page where the dial should show up.
-2. Add a spoke for the first position of the dial. Set up its bindings - what should be animated - and then press
-   **Capture current values**. The inspector reads whatever the avatar is doing right now and stores it as that
-   spoke's values.
-3. Change the avatar (move a bone, pose a blendshape, change the material colour) and add the next spoke, capturing
-   again.
+2. Add a spoke for the first position of the dial. Set up its bindings - what should be animated (Type, Object,
+   Channel) - and set each binding's **Value** to what the avatar should have at that point of the dial.
+3. Add the next spoke and set its values for the next position of the dial. Pose the avatar to the target state and
+   read the values off the transform, blendshape or material GUIs where you need them.
 4. Repeat for as many spokes as the dial should have. With **Space spokes evenly** on, the order of the list sets
    positions around the dial; with it off, each spoke's Angle in degrees places it.
 
@@ -43,8 +42,9 @@ you if you leave the Parameter field empty; name it if you want to drive the sam
 
 ## Things to know
 
-- **The dial itself always runs from 0.0 to 1.0.** That is how VRChat radial puppets work. Your values are whatever you
-  capture, so a bone can scale from 0.5 to 3 even though the dial reports 0 to 1.
+- **The dial itself always runs from 0.0 to 1.0.** That is how VRChat radial puppets work. Your values are
+  whatever you set in each binding's Value field, so a bone can scale from 0.5 to 3 even though the dial reports
+  0 to 1.
 - **Wrap around** blends the last spoke back into the first, which is what you want for a dial that has no end
   (hue, a fan's rotation). Turn it off for a control that has distinct ends (a slider-like sweep).
 - **Material properties depend on your shader.** With Poiyomi, mark the property as Animated (A) before locking the

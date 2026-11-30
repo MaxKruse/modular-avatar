@@ -10,9 +10,9 @@ using UnityEngine;
 namespace nadena.dev.modular_avatar.core.editor
 {
     /// <summary>
-    ///     Maps a RadialBinding (scene-level declaration) onto the Unity curve binding it animates, and back:
-    ///     EmitBinding* writes the constant curve for one spoke, TryCaptureValue reads the value the target
-    ///     currently has so the inspector can offer "capture current values".
+    ///     Maps a RadialBinding (scene-level declaration) onto the Unity curve binding it animates:
+    ///     EmitBinding* writes the constant curve for one spoke, and ShaderProperties/BlendshapeNames
+    ///     supply the channels for the inspector's dropdowns.
     /// </summary>
     internal static class RadialCurveBuilder
     {
@@ -233,103 +233,6 @@ namespace nadena.dev.modular_avatar.core.editor
         }
 
         /// <summary>
-        ///     Reads the value binding's target currently has, for "capture current values" in the inspector.
-        /// </summary>
-        internal static bool TryCaptureValue(RadialBinding binding, Component contextObject, out float value)
-        {
-            value = 0;
-
-            if (!TryResolveTarget(binding, contextObject, out var targetObject, out var renderer,
-                    out _, out _))
-            {
-                return false;
-            }
-
-            switch (binding.Kind)
-            {
-                case RadialBindKind.LocalPosition:
-                    value = Axis(targetObject.transform.localPosition, binding.Channel);
-                    return true;
-                case RadialBindKind.LocalEulerAngles:
-                    value = Axis(targetObject.transform.localEulerAngles, binding.Channel);
-                    return true;
-                case RadialBindKind.LocalScale:
-                    value = Axis(targetObject.transform.localScale, binding.Channel);
-                    return true;
-                case RadialBindKind.BlendshapeWeight:
-                    return TryCaptureBlendshape((SkinnedMeshRenderer)renderer, binding.Channel, ref value);
-                case RadialBindKind.ShaderFloat:
-                    return TryCaptureShaderFloat(renderer, binding, ref value);
-                case RadialBindKind.ShaderColor:
-                    return TryCaptureShaderColor(renderer, binding, ref value);
-                case RadialBindKind.ComponentFloat:
-                    return TryCaptureComponentFloat(targetObject, binding.Channel, ref value);
-                default:
-                    return false;
-            }
-        }
-
-        private static bool TryCaptureBlendshape(SkinnedMeshRenderer smr, string name, ref float value)
-        {
-            var index = IndexOfBlendshape(smr, name);
-            if (index < 0) return false;
-
-            value = smr.GetBlendShapeWeight(index);
-            return true;
-        }
-
-        private static bool TryCaptureShaderFloat(Renderer renderer, RadialBinding binding, ref float value)
-        {
-            var material = MaterialAt(renderer, binding.MaterialSlot);
-            if (material == null || !material.HasProperty(binding.Channel)) return false;
-
-            value = material.GetFloat(binding.Channel);
-            return true;
-        }
-
-        private static bool TryCaptureShaderColor(Renderer renderer, RadialBinding binding, ref float value)
-        {
-            SplitColorChannel(binding.Channel, out var property, out var channel);
-            var material = MaterialAt(renderer, binding.MaterialSlot);
-            if (material == null || property == null || !material.HasProperty(property)) return false;
-
-            var color = material.GetColor(property);
-            switch (channel)
-            {
-                case "r": value = color.r; return true;
-                case "g": value = color.g; return true;
-                case "b": value = color.b; return true;
-                case "a": value = color.a; return true;
-                default: return false;
-            }
-        }
-
-        private static bool TryCaptureComponentFloat(GameObject go, string property, ref float value)
-        {
-            var component = FindComponentWithProperty(go, property);
-            if (component == null) return false;
-
-            var so = new SerializedObject(component);
-            var prop = so.FindProperty(property);
-            if (prop == null) return false;
-
-            switch (prop.propertyType)
-            {
-                case SerializedPropertyType.Float:
-                    value = prop.floatValue;
-                    return true;
-                case SerializedPropertyType.Integer:
-                    value = prop.intValue;
-                    return true;
-                case SerializedPropertyType.Boolean:
-                    value = prop.boolValue ? 1 : 0;
-                    return true;
-                default:
-                    return false;
-            }
-        }
-
-        /// <summary>
         ///     Shader scalar properties of a material slot, for the inspector's property dropdown.
         /// </summary>
         internal static List<string> ShaderProperties(Renderer renderer, int slot, bool colors)
@@ -400,27 +303,6 @@ namespace nadena.dev.modular_avatar.core.editor
             return materials[slot];
         }
 
-        internal static void SplitColorChannel(string channel, out string property, out string colorChannel)
-        {
-            colorChannel = null;
-            property = channel;
-
-            if (channel == null) return;
-
-            var dot = channel.LastIndexOf('.');
-            if (dot <= 0) return;
-
-            var tail = channel.Substring(dot + 1).ToLowerInvariant();
-            foreach (var candidate in ColorChannels)
-            {
-                if (tail != candidate) continue;
-
-                property = channel.Substring(0, dot);
-                colorChannel = tail;
-                return;
-            }
-        }
-
         /// <summary>
         ///     Finds which component on the target declares a serialized float-ish property of this name; the
         ///     curve binding must name that component's type.
@@ -446,16 +328,6 @@ namespace nadena.dev.modular_avatar.core.editor
             }
 
             return null;
-        }
-
-        private static float Axis(Vector3 v, string channel)
-        {
-            switch (channel != null ? channel.Trim().ToLowerInvariant() : "")
-            {
-                case "y": return v.y;
-                case "z": return v.z;
-                default: return v.x;
-            }
         }
 
         private static string Describe(RadialBinding binding)
