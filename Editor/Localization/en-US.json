@@ -520,6 +520,7 @@
   "radial_control.parameter.tooltip": "Float parameter driven by the dial (0.0-1.0). Leave blank to have Modular Avatar name it after this game object.",
   "radial_control.add_menu_item": "Add dial to menu",
   "radial_control.add_menu_item.tooltip": "Adds a radial puppet control to the menu this component is nested under. Uncheck to drive the parameter from your own menu control instead.",
+  "radial_control.menu": "Menu",
   "radial_control.menu_label": "Menu label",
   "radial_control.menu_icon": "Menu icon",
   "radial_control.automatic_spacing": "Space spokes evenly",
